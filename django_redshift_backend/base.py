@@ -4,21 +4,18 @@ Redshift database backend for Django based upon django PostgreSQL backend.
 Requires psycopg 2: http://initd.org/projects/psycopg2
 """
 
-from copy import deepcopy
+import json
+import logging
 import re
 import uuid
-import logging
-import json
+from copy import deepcopy
 
-from django.utils import timezone
 from django.conf import settings
 from django.core.exceptions import FieldDoesNotExist, ImproperlyConfigured
 from django.db.models import Index
 from django.db.models.expressions import Col
-from django.db.backends.postgresql.operations import (
-    DatabaseOperations as DjangoPGDatabaseOperations,
-)
 from django.db.utils import NotSupportedError, ProgrammingError
+from django.utils import timezone
 
 try:
     from psycopg2.extensions import Binary
@@ -26,6 +23,10 @@ except ImportError:
     raise ImproperlyConfigured(
         "Error loading psycopg2 module. Please install as: `pip install django-redshift-backend[psycopg2]` or `pip install django-redshift-backend[psycopg2-binary]`. For more information, see https://django-redshift-backend.readthedocs.io/en/master/basic.html#installation"
     )
+
+from django.db.backends.postgresql.operations import (
+    DatabaseOperations as DjangoPGDatabaseOperations,
+)
 
 from ._vendor.django40.db.backends.base.introspection import FieldInfo, TableInfo
 from ._vendor.django40.db.backends.base.schema import (
@@ -35,13 +36,25 @@ from ._vendor.django40.db.backends.base.schema import (
 from ._vendor.django40.db.backends.base.validation import BaseDatabaseValidation
 from ._vendor.django40.db.backends.ddl_references import Statement
 from ._vendor.django40.db.backends.postgresql.base import (
-    DatabaseFeatures as BasePGDatabaseFeatures,
-    DatabaseWrapper as BasePGDatabaseWrapper,
-    DatabaseOperations as BasePGDatabaseOperations,
-    DatabaseSchemaEditor as BasePGDatabaseSchemaEditor,
     DatabaseClient,
+)
+from ._vendor.django40.db.backends.postgresql.base import (
     DatabaseCreation as BasePGDatabaseCreation,
+)
+from ._vendor.django40.db.backends.postgresql.base import (
+    DatabaseFeatures as BasePGDatabaseFeatures,
+)
+from ._vendor.django40.db.backends.postgresql.base import (
     DatabaseIntrospection as BasePGDatabaseIntrospection,
+)
+from ._vendor.django40.db.backends.postgresql.base import (
+    DatabaseOperations as BasePGDatabaseOperations,
+)
+from ._vendor.django40.db.backends.postgresql.base import (
+    DatabaseSchemaEditor as BasePGDatabaseSchemaEditor,
+)
+from ._vendor.django40.db.backends.postgresql.base import (
+    DatabaseWrapper as BasePGDatabaseWrapper,
 )
 from .meta import DistKey, SortKey
 from .psycopg2adapter import RedshiftBinary
@@ -96,7 +109,9 @@ class DatabaseOperations(BasePGDatabaseOperations):
 
     def time_extract_sql(self, lookup_type, sql, params):
         if lookup_type.lower() == "second":
-            raise NotSupportedError("Redshift does not support extracting seconds from a time column.")
+            raise NotSupportedError(
+                "Redshift does not support extracting seconds from a time column."
+            )
         return self.date_extract_sql(lookup_type, sql, params)
 
     def time_trunc_sql(self, lookup_type, sql, params, tzname=None):
@@ -120,11 +135,7 @@ class DatabaseOperations(BasePGDatabaseOperations):
         and single insertion after such bulk insertion generates strange
         id value like 2.
         """
-        cursor.execute(
-            "SELECT MAX({pk}) from {table}".format(
-                pk=pk_name, table=self.quote_name(table_name)
-            )
-        )
+        cursor.execute(f"SELECT MAX({pk_name}) from {self.quote_name(table_name)}")
         return cursor.fetchone()[0]
 
     def for_update_sql(self, nowait=False):
@@ -298,9 +309,7 @@ class DatabaseSchemaEditor(BasePGDatabaseSchemaEditor):
             if m:
                 definition = re.sub(
                     r"varchar\((\d+?)\)",
-                    "varchar({})".format(
-                        str(int(m.group(1)) * self.multiply_varchar_length)
-                    ),
+                    f"varchar({int(m.group(1)) * self.multiply_varchar_length!s})",
                     definition,
                 )
 
@@ -308,7 +317,7 @@ class DatabaseSchemaEditor(BasePGDatabaseSchemaEditor):
             # Autoincrement SQL (for backends with inline variant)
             col_type_suffix = field.db_type_suffix(connection=self.connection)
             if col_type_suffix:
-                definition += " %s" % col_type_suffix
+                definition += f" {col_type_suffix}"
             params.extend(extra_params)
             # FK
             if field.remote_field and field.db_constraint:
@@ -328,13 +337,7 @@ class DatabaseSchemaEditor(BasePGDatabaseSchemaEditor):
                         "to_column": self.quote_name(to_column),
                     }
             # Add the SQL to our big list
-            column_sqls.append(
-                "%s %s"
-                % (
-                    self.quote_name(field.column),
-                    definition,
-                )
-            )
+            column_sqls.append(f"{self.quote_name(field.column)} {definition}")
             # Autoincrement SQL (for backends with post table definition variant)
             if field.get_internal_type() in ("AutoField", "BigAutoField"):
                 autoinc_sql = self.connection.ops.autoinc_sql(
@@ -403,7 +406,7 @@ class DatabaseSchemaEditor(BasePGDatabaseSchemaEditor):
         if field.unique:
             # temporarily remove UNIQUE constraint from sql
             # because Redshift can't add column with UNIQUE constraint.
-            sql = sql.rstrip(" UNIQUE")
+            sql = sql.removesuffix(" UNIQUE")
 
         # ## Redshift
         if not field.null and self.effective_default(field) is None:
@@ -461,12 +464,8 @@ class DatabaseSchemaEditor(BasePGDatabaseSchemaEditor):
             )
             if strict and len(fk_names) != 1:
                 raise ValueError(
-                    "Found wrong number (%s) of foreign key constraints for %s.%s"
-                    % (
-                        len(fk_names),
-                        model._meta.db_table,
-                        old_field.column,
-                    )
+                    f"Found wrong number ({len(fk_names)}) of foreign key constraints "
+                    f"for {model._meta.db_table}.{old_field.column}"
                 )
             for fk_name in fk_names:
                 fks_dropped.add((old_field.column,))
@@ -488,12 +487,8 @@ class DatabaseSchemaEditor(BasePGDatabaseSchemaEditor):
             )
             if strict and len(constraint_names) != 1:
                 raise ValueError(
-                    "Found wrong number (%s) of unique constraints for %s.%s"
-                    % (
-                        len(constraint_names),
-                        model._meta.db_table,
-                        old_field.column,
-                    )
+                    f"Found wrong number ({len(constraint_names)}) of unique constraints "
+                    f"for {model._meta.db_table}.{old_field.column}"
                 )
             for constraint_name in constraint_names:
                 self.execute(self._delete_unique_sql(model, constraint_name))
@@ -560,12 +555,8 @@ class DatabaseSchemaEditor(BasePGDatabaseSchemaEditor):
             )
             if strict and len(constraint_names) != 1:
                 raise ValueError(
-                    "Found wrong number (%s) of check constraints for %s.%s"
-                    % (
-                        len(constraint_names),
-                        model._meta.db_table,
-                        old_field.column,
-                    )
+                    f"Found wrong number ({len(constraint_names)}) of check constraints "
+                    f"for {model._meta.db_table}.{old_field.column}"
                 )
             for constraint_name in constraint_names:
                 self.execute(self._delete_check_sql(model, constraint_name))
@@ -655,7 +646,9 @@ class DatabaseSchemaEditor(BasePGDatabaseSchemaEditor):
             # Combine actions together if we can (e.g. postgres)
             if self.connection.features.supports_combined_alters and actions:
                 sql, params = tuple(zip(*actions))
-                actions = [(", ".join(sql), sum(params, []))]
+                actions = [
+                    (", ".join(sql), [param for group in params for param in group])
+                ]
             # Apply those actions
             for sql, params in actions:
                 self.execute(
@@ -808,9 +801,7 @@ class DatabaseSchemaEditor(BasePGDatabaseSchemaEditor):
             default = _get_type_default(new_field)
             if default is None:
                 raise ValueError(
-                    "django-redshift-backend doesn't know default for the type: {}".format(
-                        new_field.get_internal_type()
-                    )
+                    f"django-redshift-backend doesn't know default for the type: {new_field.get_internal_type()}"
                 )
             new_field.default = default
 
@@ -841,18 +832,13 @@ class DatabaseSchemaEditor(BasePGDatabaseSchemaEditor):
             )
 
         # ## UPDATE <table> SET 'tmp' = <orig column>
-        actions.append(
-            (
-                "UPDATE %(table)s SET %(new_column)s = %(old_column)s%(cast)s WHERE %(old_column)s IS NOT NULL"
-                % {
-                    "table": model._meta.db_table,
-                    "new_column": self.quote_name(new_field.column + "_tmp"),
-                    "old_column": self.quote_name(new_field.column),
-                    "cast": type_cast,
-                },
-                [],
-            )
+        old_column = self.quote_name(new_field.column)
+        new_column = self.quote_name(new_field.column + "_tmp")
+        update_sql = (
+            f"UPDATE {model._meta.db_table} SET {new_column} = {old_column}{type_cast} "
+            f"WHERE {old_column} IS NOT NULL"
         )
+        actions.append((update_sql, []))
         # ## ALTER TABLE <table> DROP COLUMN <orig column>
         actions.append(
             (
@@ -912,12 +898,8 @@ class DatabaseSchemaEditor(BasePGDatabaseSchemaEditor):
             constraint_name = constraint_names[0]
         else:
             raise ValueError(
-                "Found wrong number (%s) of unique constraints for %s.%s"
-                % (
-                    len(constraint_names),
-                    model._meta.db_table,
-                    field.column,
-                )
+                f"Found wrong number ({len(constraint_names)}) of unique constraints "
+                f"for {model._meta.db_table}.{field.column}"
             )
         return constraint_name
 
@@ -1087,9 +1069,7 @@ class DatabaseSchemaEditor(BasePGDatabaseSchemaEditor):
             # with migrations, so we validate here instead.
             if len(distkey.fields) != 1:
                 raise ValueError(
-                    "DistKey on model {} must have exactly one field.".format(
-                        model.__name__
-                    )
+                    f"DistKey on model {model.__name__} must have exactly one field."
                 )
             normalized_field = quoted_column_name(distkey.fields[0])
             create_options.append(f"DISTKEY({normalized_field})")
@@ -1135,10 +1115,7 @@ class DatabaseSchemaEditor(BasePGDatabaseSchemaEditor):
 
             # https://docs.aws.amazon.com/en_us/redshift/latest/dg/r_ALTER_TABLE.html
             self.execute(
-                "ALTER TABLE %(table)s ALTER SORTKEY NONE;"
-                % {
-                    "table": self.quote_name(model._meta.db_table),
-                }
+                f"ALTER TABLE {self.quote_name(model._meta.db_table)} ALTER SORTKEY NONE;"
             )
             super().remove_field(model, field)
 
@@ -1216,7 +1193,7 @@ class DatabaseIntrospection(BasePGDatabaseIntrospection):
                 "collation": None,
             }
         cursor.execute(
-            "SELECT * FROM %s LIMIT 1" % self.connection.ops.quote_name(table_name)
+            f"SELECT * FROM {self.connection.ops.quote_name(table_name)} LIMIT 1"
         )
         return [
             FieldInfo(
@@ -1265,7 +1242,7 @@ class DatabaseIntrospection(BasePGDatabaseIntrospection):
             (conname, conkey, conrelid, contype, used_cols)
             for (conname, conkey, conrelid, contype, used_cols) in cursor.fetchall()
         ]
-        table_oid = list(constraint_records)[0][2]  # Assuming at least one constraint
+        table_oid = constraint_records[0][2]  # Assuming at least one constraint
         attribute_num_to_name_map = self._get_attribute_number_to_name_map_for_table(
             cursor, table_oid
         )
@@ -1402,4 +1379,3 @@ class DatabaseWrapper(BasePGDatabaseWrapper):
         """
         No constraints to check in Redshift.
         """
-        pass
