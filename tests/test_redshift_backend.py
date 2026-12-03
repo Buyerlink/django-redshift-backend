@@ -153,13 +153,13 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(bytes(expr_params[0].adapted), b"\x03")
         self.assertIsNone(expr_params[1])
 
+    @unittest.skipIf(django.VERSION < (6, 1), "Django 6.1 features")
     def test_bit_aggregations_not_supported(self):
-        if django.VERSION >= (6, 1):
-            from django.db.models import BitAnd
+        from django.db.models import BitAnd
 
-            query = Event.objects.values("id").annotate(b=BitAnd("count")).query
-            with self.assertRaises(NotSupportedError):
-                query.get_compiler("default").as_sql()
+        query = Event.objects.values("id").annotate(b=BitAnd("count")).query
+        with self.assertRaises(NotSupportedError):
+            query.get_compiler("default").as_sql()
 
     def test_distinct_with_fields(self):
         from testapp.models import TestModel
@@ -186,10 +186,11 @@ class UnsupportedFeatureRejectionTest(SimpleTestCase):
 
     @unittest.skipIf(django.VERSION < (6, 1), "Django 6.1 features")
     def test_unsupported_uuid_functions_decimal_precision_and_db_on_delete_are_rejected(self):
-        from django.db.models.functions import UUID4
+        from django.db.models.functions import UUID4, UUID7
 
-        with pytest.raises(NotSupportedError):
-            SampleModel.objects.annotate(u=UUID4()).query.sql_with_params()
+        for function in (UUID4, UUID7):
+            with self.subTest(function=function), pytest.raises(NotSupportedError):
+                SampleModel.objects.annotate(u=function()).query.sql_with_params()
 
         class DbOnDeleteChild(models.Model):
             cascade = models.ForeignKey(SampleModel, models.DB_CASCADE, related_name="+")
