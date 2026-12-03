@@ -12,7 +12,7 @@ from django.db.models import F, Value, sql
 from django.db.models.functions import Extract, ExtractHour, ExtractSecond, Trunc, TruncDate, TruncHour, TruncTime
 from django.db.utils import NotSupportedError
 from django.core.management.color import no_style
-from django.test import override_settings
+from django.test import SimpleTestCase, override_settings
 
 from conftest import postgres_fixture, skipif_no_database
 from testapp.models import TestModel as SampleModel
@@ -180,6 +180,20 @@ class ModelTest(unittest.TestCase):
         sql, params = query.query.sql_with_params()
         assert "invalid-kind" not in sql and "invalid-zone" not in sql
         assert params == ("invalid-kind", "invalid-zone")
+
+
+class SimpleTestCaseCompatTest(SimpleTestCase):
+    def test_pattern_lookups_and_db_on_delete_checks(self):
+        assert SampleModel.objects.filter(text__icontains="a%b").query.sql_with_params()[1] == ("%a\\%b%",)
+        if django.VERSION >= (6, 1):
+            class DbCascadeChild(models.Model):
+                parent = models.ForeignKey(SampleModel, on_delete=models.DB_CASCADE)
+
+                class Meta:
+                    app_label = "testapp"
+
+            errors = DbCascadeChild._meta.get_field("parent").check(databases=["default"])
+            assert [e.id for e in errors] == ["fields.E324"]
 
 
 class PayloadModel(models.Model):

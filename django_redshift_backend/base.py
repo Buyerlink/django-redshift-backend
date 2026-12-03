@@ -25,6 +25,9 @@ except ImportError:
         "Error loading psycopg2 module. Please install as: `pip install django-redshift-backend[psycopg2]` or `pip install django-redshift-backend[psycopg2-binary]`. For more information, see https://django-redshift-backend.readthedocs.io/en/master/basic.html#installation"
     )
 
+from django.db.backends.base.features import (
+    BaseDatabaseFeatures as DjangoBaseDatabaseFeatures,
+)
 from django.db.backends.postgresql.operations import (
     DatabaseOperations as DjangoPGDatabaseOperations,
 )
@@ -97,6 +100,15 @@ class DatabaseFeatures(BasePGDatabaseFeatures):
     delete_can_self_reference_subquery = True
     supports_inspectdb = True
     supports_bit_aggregations = False
+    # since django-6.1; Redshift doesn't enforce FK constraints, so DB-level on_delete can't work.
+    pattern_lookup_needs_param_pattern = True
+    supports_on_delete_db_cascade = False
+    supports_on_delete_db_null = False
+    supports_on_delete_db_default = False
+    if django.VERSION >= (6, 1):
+        disallowed_simple_test_case_connection_methods = (
+            DjangoBaseDatabaseFeatures.disallowed_simple_test_case_connection_methods
+        )
 
 
 class DatabaseOperations(BasePGDatabaseOperations):

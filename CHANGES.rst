@@ -1,6 +1,12 @@
 CHANGES
 =======
 
+6.1.0
+-----
+
+* Support Django 6.1 on Python 3.12 and later; Django requirement is now ``Django>=5.1,<7``.
+* Bit aggregations and database-level ``on_delete`` rules (``DB_CASCADE`` etc.) are reported as unsupported.
+
 6.0.0
 -----
 
