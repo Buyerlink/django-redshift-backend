@@ -10,6 +10,7 @@ import re
 import uuid
 from copy import deepcopy
 
+import django
 from django.conf import settings
 from django.core.exceptions import FieldDoesNotExist, ImproperlyConfigured
 from django.db.models import Index
@@ -24,6 +25,9 @@ except ImportError:
         "Error loading psycopg2 module. Please install as: `pip install django-redshift-backend[psycopg2]` or `pip install django-redshift-backend[psycopg2-binary]`. For more information, see https://django-redshift-backend.readthedocs.io/en/master/basic.html#installation"
     )
 
+from django.db.backends.base.features import (
+    BaseDatabaseFeatures as DjangoBaseDatabaseFeatures,
+)
 from django.db.backends.postgresql.operations import (
     DatabaseOperations as DjangoPGDatabaseOperations,
 )
@@ -94,6 +98,21 @@ class DatabaseFeatures(BasePGDatabaseFeatures):
     # since django-5.0
     # https://github.com/django/django/pull/16809
     delete_can_self_reference_subquery = True
+    supports_inspectdb = True
+    supports_bit_aggregations = False
+    # since django-6.1
+    pattern_lookup_needs_param_pattern = True
+    supports_uuid4_function = False
+    supports_uuid7_function = False
+    supports_no_precision_decimalfield = False
+    # Redshift doesn't enforce FK constraints, so DB-level on_delete can't work.
+    supports_on_delete_db_cascade = False
+    supports_on_delete_db_null = False
+    supports_on_delete_db_default = False
+    if django.VERSION >= (6, 1):
+        disallowed_simple_test_case_connection_methods = (
+            DjangoBaseDatabaseFeatures.disallowed_simple_test_case_connection_methods
+        )
 
 
 class DatabaseOperations(BasePGDatabaseOperations):
@@ -106,6 +125,10 @@ class DatabaseOperations(BasePGDatabaseOperations):
     datetime_cast_time_sql = DjangoPGDatabaseOperations.datetime_cast_time_sql
     datetime_extract_sql = DjangoPGDatabaseOperations.datetime_extract_sql
     datetime_trunc_sql = DjangoPGDatabaseOperations.datetime_trunc_sql
+    if django.VERSION >= (6, 1):
+        convert_trunc_expression = DjangoPGDatabaseOperations.convert_trunc_expression
+        adapt_durationfield_value = DjangoPGDatabaseOperations.adapt_durationfield_value
+        binary_placeholder_sql = DjangoPGDatabaseOperations.binary_placeholder_sql
 
     def time_extract_sql(self, lookup_type, sql, params):
         if lookup_type.lower() == "second":
@@ -1354,6 +1377,15 @@ class DatabaseIntrospection(BasePGDatabaseIntrospection):
             if constraint["primary_key"]:
                 return constraint["columns"]
         return None
+
+    def get_relations(self, cursor, table_name):
+        relations = super().get_relations(cursor, table_name)
+        if django.VERSION >= (6, 1):
+            return {
+                col: (ref_col, ref_table, None)
+                for col, (ref_col, ref_table) in relations.items()
+            }
+        return relations
 
 
 class DatabaseWrapper(BasePGDatabaseWrapper):

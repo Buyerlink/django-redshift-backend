@@ -210,8 +210,9 @@ class InspectDbTests(OperationTestBase):
 
     @postgres_fixture()
     def test_inspectdb(self):
-        self.set_up_test_model('test')
+        self.set_up_test_model('test', related_model=True)
         out = StringIO()
-        call_command('inspectdb', 'test_pony', stdout=out)
+        call_command('inspectdb', 'test_pony', 'test_rider', stdout=out)
         print(out.getvalue())
         self.assertIn(self.expected_pony_model, out.getvalue())
+        self.assertIn("pony = models.ForeignKey(TestPony, models.DO_NOTHING)", out.getvalue())

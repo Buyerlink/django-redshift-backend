@@ -4,14 +4,15 @@ import unittest
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+import django
 import pytest
 from django.conf import settings
 from django.db import connections, models
-from django.db.models import F
+from django.db.models import F, Value, sql
 from django.db.models.functions import Extract, ExtractHour, ExtractSecond, Trunc, TruncDate, TruncHour, TruncTime
 from django.db.utils import NotSupportedError
 from django.core.management.color import no_style
-from django.test import override_settings
+from django.test import SimpleTestCase, override_settings
 
 from conftest import postgres_fixture, skipif_no_database
 from testapp.models import TestModel as SampleModel
@@ -135,6 +136,31 @@ class ModelTest(unittest.TestCase):
         sql = norm_sql(compiler.as_sql()[0])
         self.assertEqual(sql, expected_dml_distinct)
 
+    def test_binary_and_duration_field_preparation(self):
+        delta = timedelta(seconds=90)
+        fields = [PayloadModel._meta.get_field("raw"), PayloadModel._meta.get_field("elapsed")]
+        q = sql.InsertQuery(PayloadModel)
+        q.insert_values(fields, [PayloadModel(raw=b"\x01\x02", elapsed=delta)])
+        [(insert_sql, params)] = q.get_compiler("default").as_sql()
+        self.assertIn("%s, %s", insert_sql)
+        self.assertEqual(bytes(params[0].adapted), b"\x01\x02")
+        self.assertEqual(params[1], delta)
+
+        q_expr = sql.InsertQuery(PayloadModel)
+        q_expr.insert_values(fields, [PayloadModel(raw=Value(b"\x03"), elapsed=None)])
+        [(expr_sql, expr_params)] = q_expr.get_compiler("default").as_sql()
+        self.assertIn("%s", expr_sql)
+        self.assertEqual(bytes(expr_params[0].adapted), b"\x03")
+        self.assertIsNone(expr_params[1])
+
+    @unittest.skipIf(django.VERSION < (6, 1), "Django 6.1 features")
+    def test_bit_aggregations_not_supported(self):
+        from django.db.models import BitAnd
+
+        query = Event.objects.values("id").annotate(b=BitAnd("count")).query
+        with self.assertRaises(NotSupportedError):
+            query.get_compiler("default").as_sql()
+
     def test_distinct_with_fields(self):
         from testapp.models import TestModel
         query = TestModel.objects.distinct('text').query
@@ -152,6 +178,43 @@ class ModelTest(unittest.TestCase):
         sql, params = query.query.sql_with_params()
         assert "invalid-kind" not in sql and "invalid-zone" not in sql
         assert params == ("invalid-kind", "invalid-zone")
+
+
+class UnsupportedFeatureRejectionTest(SimpleTestCase):
+    def test_pattern_lookup_escapes_literal_value(self):
+        assert SampleModel.objects.filter(text__icontains="a%b").query.sql_with_params()[1] == ("%a\\%b%",)
+
+    @unittest.skipIf(django.VERSION < (6, 1), "Django 6.1 features")
+    def test_unsupported_uuid_functions_decimal_precision_and_db_on_delete_are_rejected(self):
+        from django.db.models.functions import UUID4, UUID7
+
+        for function in (UUID4, UUID7):
+            with self.subTest(function=function), pytest.raises(NotSupportedError):
+                SampleModel.objects.annotate(u=function()).query.sql_with_params()
+
+        class DbOnDeleteChild(models.Model):
+            cascade = models.ForeignKey(SampleModel, models.DB_CASCADE, related_name="+")
+            set_null = models.ForeignKey(SampleModel, models.DB_SET_NULL, null=True, related_name="+")
+            set_default = models.ForeignKey(SampleModel, models.DB_SET_DEFAULT, db_default=1, related_name="+")
+            amount = models.DecimalField()
+
+            class Meta:
+                app_label = "testapp"
+
+        errors = {f.name: [e.id for e in f.check(databases=["default"])] for f in DbOnDeleteChild._meta.local_fields[1:]}
+        assert errors == {
+            "cascade": ["fields.E324"], "set_null": ["fields.E324"], "set_default": ["fields.E324"],
+            "amount": ["fields.E130", "fields.E132"],
+        }
+
+
+class PayloadModel(models.Model):
+    raw = models.BinaryField(null=True)
+    elapsed = models.DurationField(null=True)
+
+    class Meta:
+        app_label = "testapp"
+        managed = False
 
 
 class Event(models.Model):
