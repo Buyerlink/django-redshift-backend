@@ -4,6 +4,7 @@ from textwrap import dedent
 from unittest import mock
 import unittest
 
+import django
 from django.db import connections
 from django.core.management import call_command
 
@@ -185,6 +186,15 @@ class IntrospectionTest(unittest.TestCase):
             self.assertNotIn('collation', executed_sql)
             self.assertNotIn('unnest', executed_sql)
             self.assertEqual(self.expected_indexes_query, executed_sql)
+
+    def test_get_relations_returns_version_appropriate_tuples(self):
+        conn = connections['default']
+        self.assertTrue(conn.features.supports_inspectdb)
+        mock_cursor = mock.MagicMock()
+        mock_cursor.fetchall.return_value = [('parent_id', 'test_parent', 'id')]
+        relations = conn.introspection.get_relations(mock_cursor, 'test_child')
+        expected = ('id', 'test_parent', None) if django.VERSION >= (6, 1) else ('id', 'test_parent')
+        self.assertEqual(relations, {'parent_id': expected})
 
 
 @skipif_no_database

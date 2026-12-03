@@ -4,10 +4,11 @@ import unittest
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+import django
 import pytest
 from django.conf import settings
 from django.db import connections, models
-from django.db.models import F
+from django.db.models import F, Value, sql
 from django.db.models.functions import Extract, ExtractHour, ExtractSecond, Trunc, TruncDate, TruncHour, TruncTime
 from django.db.utils import NotSupportedError
 from django.core.management.color import no_style
@@ -135,6 +136,33 @@ class ModelTest(unittest.TestCase):
         sql = norm_sql(compiler.as_sql()[0])
         self.assertEqual(sql, expected_dml_distinct)
 
+    def test_binary_and_duration_field_preparation(self):
+        delta = timedelta(seconds=90)
+        fields = [PayloadModel._meta.get_field("raw"), PayloadModel._meta.get_field("elapsed")]
+        q = sql.InsertQuery(PayloadModel)
+        q.insert_values(fields, [PayloadModel(raw=b"\x01\x02", elapsed=delta)])
+        [(insert_sql, params)] = q.get_compiler("default").as_sql()
+        self.assertIn("%s, %s", insert_sql)
+        self.assertEqual(bytes(params[0].adapted), b"\x01\x02")
+        self.assertEqual(params[1], delta)
+
+        q_expr = sql.InsertQuery(PayloadModel)
+        q_expr.insert_values(fields, [PayloadModel(raw=Value(b"\x03"), elapsed=None)])
+        [(expr_sql, expr_params)] = q_expr.get_compiler("default").as_sql()
+        self.assertIn("%s", expr_sql)
+        self.assertEqual(bytes(expr_params[0].adapted), b"\x03")
+        self.assertIsNone(expr_params[1])
+
+    def test_bit_aggregations_not_supported(self):
+        conn = connections["default"]
+        self.assertFalse(conn.features.supports_bit_aggregations)
+        if django.VERSION >= (6, 1):
+            from django.db.models import BitAnd
+
+            query = Event.objects.values("id").annotate(b=BitAnd("count")).query
+            with self.assertRaises(NotSupportedError):
+                query.get_compiler("default").as_sql()
+
     def test_distinct_with_fields(self):
         from testapp.models import TestModel
         query = TestModel.objects.distinct('text').query
@@ -152,6 +180,15 @@ class ModelTest(unittest.TestCase):
         sql, params = query.query.sql_with_params()
         assert "invalid-kind" not in sql and "invalid-zone" not in sql
         assert params == ("invalid-kind", "invalid-zone")
+
+
+class PayloadModel(models.Model):
+    raw = models.BinaryField(null=True)
+    elapsed = models.DurationField(null=True)
+
+    class Meta:
+        app_label = "testapp"
+        managed = False
 
 
 class Event(models.Model):

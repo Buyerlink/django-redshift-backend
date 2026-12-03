@@ -10,6 +10,7 @@ import re
 import uuid
 from copy import deepcopy
 
+import django
 from django.conf import settings
 from django.core.exceptions import FieldDoesNotExist, ImproperlyConfigured
 from django.db.models import Index
@@ -94,6 +95,8 @@ class DatabaseFeatures(BasePGDatabaseFeatures):
     # since django-5.0
     # https://github.com/django/django/pull/16809
     delete_can_self_reference_subquery = True
+    supports_inspectdb = True
+    supports_bit_aggregations = False
 
 
 class DatabaseOperations(BasePGDatabaseOperations):
@@ -106,6 +109,8 @@ class DatabaseOperations(BasePGDatabaseOperations):
     datetime_cast_time_sql = DjangoPGDatabaseOperations.datetime_cast_time_sql
     datetime_extract_sql = DjangoPGDatabaseOperations.datetime_extract_sql
     datetime_trunc_sql = DjangoPGDatabaseOperations.datetime_trunc_sql
+    if django.VERSION >= (6, 1):
+        convert_trunc_expression = DjangoPGDatabaseOperations.convert_trunc_expression
 
     def time_extract_sql(self, lookup_type, sql, params):
         if lookup_type.lower() == "second":
@@ -198,6 +203,16 @@ class DatabaseOperations(BasePGDatabaseOperations):
     # copy from djang 4.2 base/operations.py
     def adapt_json_value(self, value, encoder):
         return json.dumps(value, cls=encoder)
+
+    def adapt_durationfield_value(self, value):
+        return value
+
+    def binary_placeholder_sql(self, value, compiler=None):
+        if compiler is None:  # Django < 6.1 expects only the placeholder
+            return "%s"
+        if hasattr(value, "as_sql"):
+            return compiler.compile(value)
+        return "%s", (value,)
 
 
 def _get_type_default(field):
@@ -1354,6 +1369,15 @@ class DatabaseIntrospection(BasePGDatabaseIntrospection):
             if constraint["primary_key"]:
                 return constraint["columns"]
         return None
+
+    def get_relations(self, cursor, table_name):
+        relations = super().get_relations(cursor, table_name)
+        if django.VERSION >= (6, 1):
+            return {
+                col: (ref_col, ref_table, None)
+                for col, (ref_col, ref_table) in relations.items()
+            }
+        return relations
 
 
 class DatabaseWrapper(BasePGDatabaseWrapper):
