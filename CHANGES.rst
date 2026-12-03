@@ -1,6 +1,13 @@
 CHANGES
 =======
 
+6.0.0
+-----
+
+* Support Django 5.1, 5.2 and 6.0 on Python 3.10 and later, subject to Django's Python requirements.
+* Use Django's date and time SQL operations for ORM compatibility and the CVE-2022-34265 fix.
+* Support saving field expressions without UPDATE RETURNING on Django 6.0.
+
 5.1.0 (unreleased)
 ------------------
 

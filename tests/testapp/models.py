@@ -6,6 +6,7 @@ from django_redshift_backend.base import DistKey, SortKey
 
 
 class TestModel(models.Model):
+    id = models.AutoField(primary_key=True)
     ctime = models.DateTimeField()
     text = models.TextField()
     uuid = models.UUIDField()

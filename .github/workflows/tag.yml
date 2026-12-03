@@ -1,0 +1,25 @@
+name: Tag release
+on:
+  push:
+    branches: [master]
+permissions:
+  contents: write
+concurrency:
+  group: tag-release
+  cancel-in-progress: false
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: |
+          version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          git check-ref-format "refs/tags/$version"
+          existing=$(git ls-remote --tags origin "refs/tags/$version")
+          if [ -z "$existing" ]; then
+            git tag "$version" "$GITHUB_SHA"
+            git push origin "refs/tags/$version"
+          fi

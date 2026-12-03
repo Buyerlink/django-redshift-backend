@@ -1,12 +1,20 @@
 # -*- coding: utf-8 -*-
 
 import unittest
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
-from django.db import connections
+import pytest
+from django.conf import settings
+from django.db import connections, models
+from django.db.models import F
+from django.db.models.functions import Extract, ExtractHour, ExtractSecond, Trunc, TruncDate, TruncHour, TruncTime
 from django.db.utils import NotSupportedError
 from django.core.management.color import no_style
+from django.test import override_settings
 
-from conftest import skipif_no_database
+from conftest import postgres_fixture, skipif_no_database
+from testapp.models import TestModel as SampleModel
 
 
 def norm_sql(sql):
@@ -30,8 +38,8 @@ expected_ddl_normal = norm_sql(
 ;''')
 
 expected_ddl_meta_keys = norm_sql(
-    u'''CREATE TABLE "testapp_testmodelwithmetakeys" (
-    "id" integer identity(1, 1) NOT NULL PRIMARY KEY,
+    '''CREATE TABLE "testapp_testmodelwithmetakeys" (
+    "id" {identity_type} identity(1, 1) NOT NULL PRIMARY KEY,
     "name" varchar(100) NOT NULL,
     "age" integer NOT NULL,
     "created_at" timestamp with time zone NOT NULL,
@@ -134,6 +142,72 @@ class ModelTest(unittest.TestCase):
         with self.assertRaises(NotSupportedError):
             compiler.as_sql()
 
+    @override_settings(USE_TZ=True)
+    def test_date_sql_accepts_only_valid_extract_tokens_and_binds_trunc_arguments(self):
+        with pytest.raises(ValueError, match="Invalid lookup type"):
+            SampleModel.objects.annotate(part=Extract("ctime", "invalid-token")).query.sql_with_params()
+
+        tz = timezone(timedelta(0), "invalid-zone")
+        query = SampleModel.objects.annotate(part=Trunc("ctime", "invalid-kind", tzinfo=tz)).values("part")
+        sql, params = query.query.sql_with_params()
+        assert "invalid-kind" not in sql and "invalid-zone" not in sql
+        assert params == ("invalid-kind", "invalid-zone")
+
+
+class Event(models.Model):
+    occurred_at = models.DateTimeField()
+    starts_at = models.TimeField(null=True)
+    count = models.IntegerField()
+
+    class Meta:
+        app_label = "testapp"
+
+
+@skipif_no_database
+class ORMTest(unittest.TestCase):
+    @postgres_fixture()
+    def setUp(self):
+        connection = connections["default"]
+        with connection.schema_editor() as editor:
+            editor.create_model(Event)
+        self.addCleanup(self.drop_event_table, connection)
+        self.instant = datetime(2024, 1, 1, 2, 30, tzinfo=timezone.utc)
+
+    def drop_event_table(self, connection):
+        with connection.schema_editor() as editor:
+            editor.delete_model(Event)
+
+    @override_settings(USE_TZ=True, TIME_ZONE="America/New_York")
+    def test_date_and_datetime_queries_use_local_time(self):
+        Event.objects.bulk_create([Event(occurred_at=self.instant, count=1)])
+        local = ZoneInfo("America/New_York")
+        assert list(Event.objects.dates("occurred_at", "day")) == [date(2023, 12, 31)]
+        assert list(Event.objects.datetimes("occurred_at", "day")) == [datetime(2023, 12, 31, tzinfo=local)]
+        assert Event.objects.values_list(
+            ExtractHour("occurred_at"), TruncDate("occurred_at"), TruncTime("occurred_at"),
+        ).get() == (21, date(2023, 12, 31), time(21, 30))
+
+    @override_settings(USE_TZ=True)
+    def test_time_field_operations(self):
+        Event.objects.bulk_create([Event(occurred_at=self.instant, starts_at=time(12, 34, 56), count=1)])
+        assert Event.objects.values_list(ExtractHour("starts_at"), flat=True).get() == 12
+        for operation in (TruncHour, ExtractSecond):
+            with self.subTest(operation=operation), pytest.raises(NotSupportedError):
+                Event.objects.values_list(operation("starts_at"), flat=True).get()
+
+    @override_settings(USE_TZ=True)
+    def test_update_expression_on_save_and_queryset_writes(self):
+        Event.objects.bulk_create([Event(occurred_at=self.instant, count=count) for count in (1, 5)])
+        event, other = Event.objects.order_by("count")
+        event.count = F("count") + 2
+        event.save(update_fields=["count"])
+        event.refresh_from_db()
+        assert event.count == 3
+        other.count = 7
+        assert Event.objects.bulk_update([other], ["count"]) == 1
+        assert Event.objects.update(count=F("count") + 1) == 2
+        assert list(Event.objects.order_by("count").values_list("count", flat=True)) == [4, 8]
+
 
 class MigrationTest(unittest.TestCase):
 
@@ -151,7 +225,8 @@ class MigrationTest(unittest.TestCase):
 
     def test_create_table_meta_keys(self):
         from testapp.models import TestModelWithMetaKeys
-        self.check_model_creation(TestModelWithMetaKeys, expected_ddl_meta_keys)
+        identity_type = "bigint" if settings.DEFAULT_AUTO_FIELD == "django.db.models.BigAutoField" else "integer"
+        self.check_model_creation(TestModelWithMetaKeys, expected_ddl_meta_keys.format(identity_type=identity_type))
 
     @skipif_no_database
     def test_sqlmigrate(self):
