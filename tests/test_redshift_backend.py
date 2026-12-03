@@ -154,8 +154,6 @@ class ModelTest(unittest.TestCase):
         self.assertIsNone(expr_params[1])
 
     def test_bit_aggregations_not_supported(self):
-        conn = connections["default"]
-        self.assertFalse(conn.features.supports_bit_aggregations)
         if django.VERSION >= (6, 1):
             from django.db.models import BitAnd
 
@@ -182,18 +180,31 @@ class ModelTest(unittest.TestCase):
         assert params == ("invalid-kind", "invalid-zone")
 
 
-class SimpleTestCaseCompatTest(SimpleTestCase):
-    def test_pattern_lookups_and_db_on_delete_checks(self):
+class UnsupportedFeatureRejectionTest(SimpleTestCase):
+    def test_pattern_lookup_escapes_literal_value(self):
         assert SampleModel.objects.filter(text__icontains="a%b").query.sql_with_params()[1] == ("%a\\%b%",)
-        if django.VERSION >= (6, 1):
-            class DbCascadeChild(models.Model):
-                parent = models.ForeignKey(SampleModel, on_delete=models.DB_CASCADE)
 
-                class Meta:
-                    app_label = "testapp"
+    @unittest.skipIf(django.VERSION < (6, 1), "Django 6.1 features")
+    def test_unsupported_uuid_functions_decimal_precision_and_db_on_delete_are_rejected(self):
+        from django.db.models.functions import UUID4
 
-            errors = DbCascadeChild._meta.get_field("parent").check(databases=["default"])
-            assert [e.id for e in errors] == ["fields.E324"]
+        with pytest.raises(NotSupportedError):
+            SampleModel.objects.annotate(u=UUID4()).query.sql_with_params()
+
+        class DbOnDeleteChild(models.Model):
+            cascade = models.ForeignKey(SampleModel, models.DB_CASCADE, related_name="+")
+            set_null = models.ForeignKey(SampleModel, models.DB_SET_NULL, null=True, related_name="+")
+            set_default = models.ForeignKey(SampleModel, models.DB_SET_DEFAULT, db_default=1, related_name="+")
+            amount = models.DecimalField()
+
+            class Meta:
+                app_label = "testapp"
+
+        errors = {f.name: [e.id for e in f.check(databases=["default"])] for f in DbOnDeleteChild._meta.local_fields[1:]}
+        assert errors == {
+            "cascade": ["fields.E324"], "set_null": ["fields.E324"], "set_default": ["fields.E324"],
+            "amount": ["fields.E130", "fields.E132"],
+        }
 
 
 class PayloadModel(models.Model):

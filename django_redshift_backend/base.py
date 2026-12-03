@@ -100,8 +100,12 @@ class DatabaseFeatures(BasePGDatabaseFeatures):
     delete_can_self_reference_subquery = True
     supports_inspectdb = True
     supports_bit_aggregations = False
-    # since django-6.1; Redshift doesn't enforce FK constraints, so DB-level on_delete can't work.
+    # since django-6.1
     pattern_lookup_needs_param_pattern = True
+    supports_uuid4_function = False
+    supports_uuid7_function = False
+    supports_no_precision_decimalfield = False
+    # Redshift doesn't enforce FK constraints, so DB-level on_delete can't work.
     supports_on_delete_db_cascade = False
     supports_on_delete_db_null = False
     supports_on_delete_db_default = False
@@ -123,6 +127,8 @@ class DatabaseOperations(BasePGDatabaseOperations):
     datetime_trunc_sql = DjangoPGDatabaseOperations.datetime_trunc_sql
     if django.VERSION >= (6, 1):
         convert_trunc_expression = DjangoPGDatabaseOperations.convert_trunc_expression
+        adapt_durationfield_value = DjangoPGDatabaseOperations.adapt_durationfield_value
+        binary_placeholder_sql = DjangoPGDatabaseOperations.binary_placeholder_sql
 
     def time_extract_sql(self, lookup_type, sql, params):
         if lookup_type.lower() == "second":
@@ -215,16 +221,6 @@ class DatabaseOperations(BasePGDatabaseOperations):
     # copy from djang 4.2 base/operations.py
     def adapt_json_value(self, value, encoder):
         return json.dumps(value, cls=encoder)
-
-    def adapt_durationfield_value(self, value):
-        return value
-
-    def binary_placeholder_sql(self, value, compiler=None):
-        if compiler is None:  # Django < 6.1 expects only the placeholder
-            return "%s"
-        if hasattr(value, "as_sql"):
-            return compiler.compile(value)
-        return "%s", (value,)
 
 
 def _get_type_default(field):
