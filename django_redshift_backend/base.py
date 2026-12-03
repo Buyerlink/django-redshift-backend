@@ -15,6 +15,9 @@ from django.conf import settings
 from django.core.exceptions import FieldDoesNotExist, ImproperlyConfigured
 from django.db.models import Index
 from django.db.models.expressions import Col
+from django.db.backends.postgresql.operations import (
+    DatabaseOperations as DjangoPGDatabaseOperations,
+)
 from django.db.utils import NotSupportedError, ProgrammingError
 
 try:
@@ -52,6 +55,7 @@ class DatabaseFeatures(BasePGDatabaseFeatures):
     can_return_ids_from_bulk_insert = False  # old name until django-2.x
     can_return_columns_from_insert = False  # new name since django-3.0
     can_return_rows_from_bulk_insert = False  # new name since django-3.0
+    can_return_rows_from_update = False
     has_select_for_update = False
     supports_column_check_constraints = False
     can_distinct_on_fields = False
@@ -80,6 +84,18 @@ class DatabaseFeatures(BasePGDatabaseFeatures):
 
 
 class DatabaseOperations(BasePGDatabaseOperations):
+    _extract_format_re = DjangoPGDatabaseOperations._extract_format_re
+    _prepare_tzname_delta = DjangoPGDatabaseOperations._prepare_tzname_delta
+    _convert_sql_to_tz = DjangoPGDatabaseOperations._convert_sql_to_tz
+    date_extract_sql = DjangoPGDatabaseOperations.date_extract_sql
+    date_trunc_sql = DjangoPGDatabaseOperations.date_trunc_sql
+    datetime_cast_date_sql = DjangoPGDatabaseOperations.datetime_cast_date_sql
+    datetime_cast_time_sql = DjangoPGDatabaseOperations.datetime_cast_time_sql
+    datetime_extract_sql = DjangoPGDatabaseOperations.datetime_extract_sql
+    datetime_trunc_sql = DjangoPGDatabaseOperations.datetime_trunc_sql
+    time_extract_sql = DjangoPGDatabaseOperations.time_extract_sql
+    time_trunc_sql = DjangoPGDatabaseOperations.time_trunc_sql
+
     def last_insert_id(self, cursor, table_name, pk_name):
         """
         Amazon Redshift doesn't support RETURNING, so this method
