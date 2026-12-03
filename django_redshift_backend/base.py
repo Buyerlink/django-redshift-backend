@@ -93,8 +93,14 @@ class DatabaseOperations(BasePGDatabaseOperations):
     datetime_cast_time_sql = DjangoPGDatabaseOperations.datetime_cast_time_sql
     datetime_extract_sql = DjangoPGDatabaseOperations.datetime_extract_sql
     datetime_trunc_sql = DjangoPGDatabaseOperations.datetime_trunc_sql
-    time_extract_sql = DjangoPGDatabaseOperations.time_extract_sql
-    time_trunc_sql = DjangoPGDatabaseOperations.time_trunc_sql
+
+    def time_extract_sql(self, lookup_type, sql, params):
+        if lookup_type.lower() == "second":
+            raise NotSupportedError("Redshift does not support extracting seconds from a time column.")
+        return self.date_extract_sql(lookup_type, sql, params)
+
+    def time_trunc_sql(self, lookup_type, sql, params, tzname=None):
+        raise NotSupportedError("Redshift does not support truncating a time column.")
 
     def last_insert_id(self, cursor, table_name, pk_name):
         """

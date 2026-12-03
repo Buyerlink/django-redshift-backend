@@ -8,7 +8,7 @@ import pytest
 from django.conf import settings
 from django.db import connections, models
 from django.db.models import F
-from django.db.models.functions import Extract, ExtractHour, Trunc, TruncDate, TruncTime
+from django.db.models.functions import Extract, ExtractHour, ExtractSecond, Trunc, TruncDate, TruncHour, TruncTime
 from django.db.utils import NotSupportedError
 from django.core.management.color import no_style
 from django.test import override_settings
@@ -156,6 +156,7 @@ class ModelTest(unittest.TestCase):
 
 class Event(models.Model):
     occurred_at = models.DateTimeField()
+    starts_at = models.TimeField(null=True)
     count = models.IntegerField()
 
     class Meta:
@@ -185,6 +186,14 @@ class ORMTest(unittest.TestCase):
         assert Event.objects.values_list(
             ExtractHour("occurred_at"), TruncDate("occurred_at"), TruncTime("occurred_at"),
         ).get() == (21, date(2023, 12, 31), time(21, 30))
+
+    @override_settings(USE_TZ=True)
+    def test_time_field_operations(self):
+        Event.objects.bulk_create([Event(occurred_at=self.instant, starts_at=time(12, 34, 56), count=1)])
+        assert Event.objects.values_list(ExtractHour("starts_at"), flat=True).get() == 12
+        for operation in (TruncHour, ExtractSecond):
+            with self.subTest(operation=operation), pytest.raises(NotSupportedError):
+                Event.objects.values_list(operation("starts_at"), flat=True).get()
 
     @override_settings(USE_TZ=True)
     def test_update_expression_on_save_and_queryset_writes(self):
