@@ -4,6 +4,9 @@ on:
     branches: [master]
 permissions:
   contents: write
+concurrency:
+  group: tag-release
+  cancel-in-progress: false
 jobs:
   tag:
     runs-on: ubuntu-latest
